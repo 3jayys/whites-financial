@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Command Floor | Whites Financial Pvt Ltd</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;600;800&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<style>
+:root{--ink:#0e1a22;--panel:#14252f;--line:#27404d;--text:#e6ecef;--mute:#8fa5b1;--brass:#d2a64a;--ok:#5fb89a;--bad:#e0705f;
+--exec:#d2a64a;--res:#6fa8dc;--fin:#5fb89a;--hr:#b58ad6}
+*{box-sizing:border-box}html,body{height:100%;margin:0;background:var(--ink);color:var(--text);font:14px/1.45 'Bricolage Grotesque',system-ui,sans-serif}
+#app{display:grid;grid-template-columns:1fr 360px;grid-template-rows:auto 1fr;height:100%}
+header{grid-column:1/3;display:flex;flex-wrap:wrap;gap:8px 28px;align-items:center;padding:10px 18px;background:var(--panel);border-bottom:1px solid var(--line)}
+header h1{font-size:16px;margin:0 8px 0 0;font-weight:800}
+.stat{display:flex;flex-direction:column}.stat b{font-size:16px;font-weight:600}.stat span{color:var(--mute);font-size:12px}
+.badge{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
+.pill{border:1px solid var(--line);padding:3px 10px;border-radius:99px;font-size:12px;color:var(--mute)}
+.pill.lock{border-color:var(--ok);color:var(--ok)}.pill.sim{border-color:var(--brass);color:var(--brass)}
+#stage{position:relative;min-height:0}canvas{display:block;width:100%;height:100%;cursor:grab}canvas:active{cursor:grabbing}
+#tip{position:absolute;left:14px;bottom:12px;color:var(--mute);font-size:12px;background:rgba(14,26,34,.8);padding:6px 10px;border-radius:6px}
+aside{display:flex;flex-direction:column;background:var(--panel);border-left:1px solid var(--line);min-height:0}
+nav{display:flex;border-bottom:1px solid var(--line)}
+nav button{flex:1;padding:11px 4px;background:none;border:0;color:var(--mute);font:600 13px 'Bricolage Grotesque',sans-serif;cursor:pointer;border-bottom:2px solid transparent}
+nav button[aria-selected=true]{color:var(--text);border-bottom-color:var(--brass)}
+nav button:focus-visible,.row:focus-visible{outline:2px solid var(--brass);outline-offset:-2px}
+#pane{flex:1;overflow:auto;padding:14px 16px;font-family:'Source Serif 4',Georgia,serif;font-size:14.5px}
+#pane h3{font:800 14px 'Bricolage Grotesque',sans-serif;margin:14px 0 4px;color:var(--brass)}#pane h3:first-child{margin-top:0}
+#pane p{margin:0 0 6px}.kv{display:grid;grid-template-columns:110px 1fr;gap:3px 10px;font-family:'Bricolage Grotesque',sans-serif;font-size:13px}.kv dt{color:var(--mute)}.kv dd{margin:0;word-break:break-word}
+.row{padding:7px 0;border-bottom:1px solid var(--line);font-family:'Bricolage Grotesque',sans-serif;font-size:13px;cursor:default}
+.row small{color:var(--mute);display:block}.WARN,.CRITICAL{color:var(--bad)}.INFO{color:var(--text)}
+.bar{height:6px;background:var(--ink);border-radius:3px;overflow:hidden;margin:4px 0 8px}.bar i{display:block;height:100%;background:var(--ok)}
+.note{color:var(--mute);font-size:12px;margin-top:12px;font-family:'Bricolage Grotesque',sans-serif}
+@media(max-width:860px){#app{grid-template-columns:1fr;grid-template-rows:auto 46vh 1fr}header,aside{grid-column:1}aside{border-left:0;border-top:1px solid var(--line)}}
+</style>
+</head>
+<body>
+<div id="app">
+<header>
+  <h1>Whites Financial Pvt Ltd</h1>
+  <div class="stat"><b id="sCycle">Day 0</b><span>cycle</span></div>
+  <div class="stat"><b id="sPnl">0.00</b><span id="sPnlL">total P&amp;L (sample units)</span></div>
+  <div class="stat"><b id="sDD">0.0%</b><span>drawdown</span></div>
+  <div class="stat"><b id="sAgents">0</b><span>active agents</span></div>
+  <div class="badge"><span class="pill lock">PAPER LOCKED</span><span class="pill sim" id="modePill">SIMULATION MODE</span></div>
+</header>
+<div id="stage"><canvas id="c" aria-label="3D command floor. Drag to orbit, scroll to zoom, click an agent for details."></canvas>
+<div id="tip">Drag to orbit · scroll to zoom · click an agent</div></div>
+<aside>
+  <nav role="tablist"><button role="tab" aria-selected="true" data-t="agent">Agent</button><button role="tab" aria-selected="false" data-t="brief">Briefing</button><button role="tab" aria-selected="false" data-t="pos">Positions</button><button role="tab" aria-selected="false" data-t="log">Activity</button></nav>
+  <div id="pane"></div>
+</aside>
+</div>
+<script>
+(function(){
+"use strict";
+var CAP=200,PASS_FLOOR=40,MONTH=30;
+var ZONES={EXECUTIVE:{x:-9.5,z:-7,c:0xd2a64a,n:"Executive"},RESEARCH:{x:9.5,z:-7,c:0x6fa8dc,n:"Research"},FINANCE:{x:-9.5,z:7,c:0x5fb89a,n:"Finance"},HR:{x:9.5,z:7,c:0xb58ad6,n:"HR and Credit"}};
+var LCOL={1:0xd2a64a,2:0xe6ecef,3:0x8fa5b1};
+var state=null,live=false,selected=null,tab="agent",simDay=0;
+
+/* ---------- sample (fictional) data: used on every public deployment ---------- */
+var FICT=["ALPHACO","BETACO","GAMMACO","DELTACO"];
+function mk(id,name,lvl,role,dept,dx,dz){return{agent_id:id,slot_id:id,name:name,level:lvl,role:role,department:dept,generation:1,status:"ACTIVE",credits:100,accuracy:50,desk:{x:ZONES[dept].x+dx,z:ZONES[dept].z+dz},last_signal:null,last_training:null,pnl:null,prompt_excerpt:""};}
+function simInit(){
+  state={mode:"simulation",paper_locked:true,llm_ok:true,cycle:{index:0,month:1,day:0,status:null},
+  pnl:{realized:0,unrealized:0,total:0,drawdown_pct:0},agents:[
+   mk("CEO-01","Atlas",1,"CEO","EXECUTIVE",0,0),mk("MGR-RES-01","Vanguard",2,"RESEARCH_MANAGER","RESEARCH",0,0),
+   mk("MGR-FIN-01","Sterling",2,"FINANCE_MANAGER","FINANCE",0,0),mk("HR-AUD-01","Veritas",2,"HR_AUDITOR","HR",-2.5,0),
+   mk("HR-REC-01","Genesis",2,"HR_RECRUITER","HR",2.5,0),mk("WRK-RES-01","Scout-Alpha",3,"RESEARCH_WORKER","RESEARCH",-3,3),
+   mk("WRK-RES-02","Scout-Beta",3,"RESEARCH_WORKER","RESEARCH",3,3),mk("WRK-FIN-01","Ledger-Alpha",3,"FINANCE_WORKER","FINANCE",0,3)],
+  open_positions:[],briefing:null,activity:[],directive:{text:"Sample directive: study fictional companies only."},
+  config:{notional_per_trade:1000,max_open_positions:5,drawdown_limit_pct:5,min_confidence:65}};
+  state.agents.forEach(function(a){a.prompt_excerpt="Sample telemetry. Real agent prompts are never published."});
+  addLog("INFO","SYSTEM","Simulation Mode started. All figures are sample telemetry on fictional companies.");
+}
+function addLog(l,a,m){state.activity.unshift({ts:new Date().toISOString(),level:l,actor:a,message:m});state.activity.length=Math.min(state.activity.length,100);}
+function rnd(a){return a[Math.floor(Math.random()*a.length)];}
+function cl(v,lo,hi){return Math.max(lo,Math.min(hi,v));}
+function simStep(){
+  simDay++;var s=state;s.cycle.index=simDay;s.cycle.day=((simDay-1)%MONTH)+1;s.cycle.month=Math.floor((simDay-1)/MONTH)+1;s.cycle.status="COMPLETE";
+  var workers=s.agents.filter(function(a){return a.level===3&&a.status!=="TERMINATED"});
+  var res=workers.filter(function(a){return a.role==="RESEARCH_WORKER"}),sigs=[];
+  res.forEach(function(w){
+    var t=rnd(FICT),d=rnd(["BULLISH","BEARISH","NEUTRAL"]),conf=Math.round(40+Math.random()*55),ok=Math.random()<0.66;
+    w.last_signal={ticker:t,direction:d,confidence:conf};
+    if(d!=="NEUTRAL"&&conf>=65){
+      if(ok){w.credits=cl(w.credits+10,0,CAP);w.accuracy=cl(w.accuracy+3,0,100);var g=(Math.random()*40+5);s.pnl.realized+=g;addLog("INFO",w.name,t+" "+d+" confirmed, sample P&L +"+g.toFixed(1)+", +10 credits");}
+      else{w.credits=cl(w.credits-12,0,CAP);w.accuracy=cl(w.accuracy-6,0,100);var l=(Math.random()*35+5);s.pnl.realized-=l;addLog("WARN",w.name,t+" "+d+" rejected, sample P&L -"+l.toFixed(1)+", -12 credits");}
+      sigs.push(t+" "+d+" ("+conf+")");
+    }else addLog("INFO",w.name,t+" NEUTRAL or below confidence gate; no paper position.");
+  });
+  s.pnl.total=s.pnl.realized;var peak=Math.max(s.pnl.peak||0,s.pnl.total);s.pnl.peak=peak;s.pnl.drawdown_pct=peak>0?Math.max(0,(peak-s.pnl.total)/500*100):0;
+  s.open_positions=res.filter(function(w){return w.last_signal&&w.last_signal.direction!=="NEUTRAL"&&w.last_signal.confidence>=65}).slice(0,5).map(function(w,i){return{position_id:i+1,ticker:w.last_signal.ticker,direction:w.last_signal.direction,entry_price:(50+Math.random()*200).toFixed(2),shares:(1000/150).toFixed(3),research_agent_id:w.agent_id}});
+  s.briefing={cycle_id:simDay,ts:new Date().toISOString(),degraded:false,
+   executive_summary:"Day "+s.cycle.day+" complete. All activity is on fictional companies.",
+   department_highlights:"Research issued "+res.length+" strict-JSON signals; Finance logged paper positions only.",
+   key_signals:sigs.length?sigs.join("; "):"No signal cleared the confidence gate.",
+   risks_blockers:s.pnl.drawdown_pct>s.config.drawdown_limit_pct?"Sample drawdown above limit; CRITICAL flag raised to Founder.":"None above limits.",
+   founder_decisions:"None. Live execution remains locked."};
+  if(s.cycle.day===MONTH)simHR();
+  render();
+}
+function simHR(){
+  addLog("INFO","Veritas","Month-end credit audit running.");
+  state.agents.slice().forEach(function(a){
+    if(a.level===3&&a.status!=="TERMINATED"&&a.credits<PASS_FLOOR){
+      a.status="TERMINATED";addLog("WARN","Veritas",a.name+" terminated at "+a.credits.toFixed(1)+" credits.");
+      var n=mk(a.agent_id.replace(/\d+$/,"")+("0"+(state.agents.length-2)).slice(-2),a.name.replace(/-.*/,"")+"-G"+(a.generation+1),3,a.role,a.department,a.desk.x-ZONES[a.department].x,a.desk.z-ZONES[a.department].z);
+      n.generation=a.generation+1;state.agents.push(n);addLog("INFO","Genesis","Spawned "+n.name+" at the same desk with 100 credits.");buildFigure(n);
+    }
+  });
+}
+
+/* ---------- 3D scene ---------- */
+var cv=document.getElementById("c"),R=new THREE.WebGLRenderer({canvas:cv,antialias:true});
+R.setPixelRatio(Math.min(devicePixelRatio,2));
+var scene=new THREE.Scene();scene.background=new THREE.Color(0x0e1a22);scene.fog=new THREE.Fog(0x0e1a22,40,80);
+var cam=new THREE.PerspectiveCamera(48,1,.1,200),th=.7,ph=.95,rad=30;
+scene.add(new THREE.HemisphereLight(0xcfe3ee,0x15222b,.9));var sun=new THREE.DirectionalLight(0xffffff,.7);sun.position.set(10,20,8);scene.add(sun);
+var floor=new THREE.Mesh(new THREE.PlaneGeometry(46,30),new THREE.MeshStandardMaterial({color:0x13222b,roughness:.9}));floor.rotation.x=-Math.PI/2;scene.add(floor);
+scene.add(new THREE.GridHelper(46,23,0x1f3643,0x182b35));
+function label(txt,col){var c=document.createElement("canvas");c.width=512;c.height=96;var g=c.getContext("2d");g.font="700 44px 'Bricolage Grotesque',sans-serif";g.fillStyle=col;g.textAlign="center";g.fillText(txt,256,62);var t=new THREE.CanvasTexture(c),s=new THREE.Sprite(new THREE.SpriteMaterial({map:t,transparent:true,depthWrite:false}));s.scale.set(5,.94,1);return s;}
+Object.keys(ZONES).forEach(function(k){var z=ZONES[k],p=new THREE.Mesh(new THREE.BoxGeometry(14,.2,10),new THREE.MeshStandardMaterial({color:z.c,roughness:.8,transparent:true,opacity:.22}));p.position.set(z.x,.1,z.z);scene.add(p);
+  var e=new THREE.LineSegments(new THREE.EdgesGeometry(p.geometry),new THREE.LineBasicMaterial({color:z.c}));e.position.copy(p.position);scene.add(e);
+  var l=label(z.n,"#"+z.c.toString(16).padStart(6,"0"));l.position.set(z.x,3.9,z.z-4.2);scene.add(l);});
+var figs={},pick=[];
+function buildFigure(a){
+  if(figs[a.agent_id]){scene.remove(figs[a.agent_id].g);pick=pick.filter(function(m){return m.userData.id!==a.agent_id});}
+  var g=new THREE.Group(),col=LCOL[a.level],m=new THREE.MeshStandardMaterial({color:col,roughness:.6});
+  var desk=new THREE.Mesh(new THREE.BoxGeometry(2.2,.12,1.2),new THREE.MeshStandardMaterial({color:0x22394a}));desk.position.set(0,.8,.9);g.add(desk);
+  var leg=new THREE.Mesh(new THREE.BoxGeometry(2,.8,1),new THREE.MeshStandardMaterial({color:0x1a2d3a}));leg.position.set(0,.4,.9);g.add(leg);
+  var body=new THREE.Mesh(new THREE.CylinderGeometry(.34,.42,1.25,16),m);body.position.y=1.1;g.add(body);
+  var sh=new THREE.Mesh(new THREE.SphereGeometry(.4,16,10),m);sh.scale.set(1.15,.55,.7);sh.position.y=1.7;g.add(sh);
+  var head=new THREE.Mesh(new THREE.SphereGeometry(.27,18,14),m);head.position.y=2.1;g.add(head);
+  var back=new THREE.Mesh(new THREE.PlaneGeometry(.9,.1),new THREE.MeshBasicMaterial({color:0x0b141a}));back.position.set(0,2.65,0);g.add(back);
+  var fill=new THREE.Mesh(new THREE.PlaneGeometry(.9,.1),new THREE.MeshBasicMaterial({color:0x5fb89a}));fill.position.set(0,2.65,.001);g.add(fill);
+  var nm=label(a.name,"#e6ecef");nm.scale.set(2.4,.45,1);nm.position.y=3.05;g.add(nm);
+  g.position.set(a.desk.x,.2,a.desk.z);scene.add(g);
+  [body,sh,head].forEach(function(x){x.userData.id=a.agent_id;pick.push(x)});
+  figs[a.agent_id]={g:g,fill:fill,mats:m,base:col};
+}
+function syncFigures(){
+  state.agents.forEach(function(a){
+    var f=figs[a.agent_id];if(!f||f.rev!==a.generation+a.name){buildFigure(a);f=figs[a.agent_id];f.rev=a.generation+a.name;}
+    var p=cl(a.credits/CAP,.02,1);f.fill.scale.x=p;f.fill.position.x=-.45*(1-p);
+    f.fill.material.color.set(a.credits<PASS_FLOOR?0xe0705f:a.credits<70?0xd2a64a:0x5fb89a);
+    f.mats.color.set(a.status==="TERMINATED"?0x4a2b2b:f.base);f.mats.emissive.set(selected===a.agent_id?0x886622:0x000000);
+    f.g.visible=a.status!=="TERMINATED"||true;
+  });
+}
+function size(){var s=document.getElementById("stage");R.setSize(s.clientWidth,s.clientHeight,false);cam.aspect=s.clientWidth/s.clientHeight;cam.updateProjectionMatrix();}
+addEventListener("resize",size);
+var drag=null,moved=0;
+cv.addEventListener("pointerdown",function(e){drag={x:e.clientX,y:e.clientY};moved=0;cv.setPointerCapture(e.pointerId)});
+cv.addEventListener("pointermove",function(e){if(!drag)return;var dx=e.clientX-drag.x,dy=e.clientY-drag.y;moved+=Math.abs(dx)+Math.abs(dy);th-=dx*.006;ph=cl(ph-dy*.005,.25,1.45);drag={x:e.clientX,y:e.clientY}});
+cv.addEventListener("pointerup",function(e){drag=null;if(moved<5)choose(e)});
+cv.addEventListener("wheel",function(e){e.preventDefault();rad=cl(rad+e.deltaY*.02,14,44)},{passive:false});
+var ray=new THREE.Raycaster(),mv=new THREE.Vector2();
+function choose(e){var r=cv.getBoundingClientRect();mv.set((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1);ray.setFromCamera(mv,cam);var h=ray.intersectObjects(pick);if(h.length){selected=h[0].object.userData.id;setTab("agent");render();}}
+function loop(){requestAnimationFrame(loop);if(!matchMedia("(prefers-reduced-motion: reduce)").matches&&!drag)th+=.0007;
+  cam.position.set(Math.sin(th)*Math.sin(ph)*rad,Math.cos(ph)*rad,Math.cos(th)*Math.sin(ph)*rad);cam.lookAt(0,1,0);R.render(scene,cam);}
+
+/* ---------- HUD and panes (all dynamic text via textContent) ---------- */
+function $(id){return document.getElementById(id)}
+function el(t,c,x){var n=document.createElement(t);if(c)n.className=c;if(x!=null)n.textContent=x;return n;}
+function setTab(t){tab=t;document.querySelectorAll("nav button").forEach(function(b){b.setAttribute("aria-selected",b.dataset.t===t)});renderPane();}
+document.querySelectorAll("nav button").forEach(function(b){b.onclick=function(){setTab(b.dataset.t)}});
+function hud(){var s=state;$("sCycle").textContent="Month "+s.cycle.month+" · Day "+s.cycle.day;
+  $("sPnl").textContent=(s.pnl.total>=0?"+":"")+Number(s.pnl.total).toFixed(2);$("sDD").textContent=Number(s.pnl.drawdown_pct).toFixed(1)+"%";
+  $("sAgents").textContent=s.agents.filter(function(a){return a.status!=="TERMINATED"}).length;
+  $("sPnlL").textContent=live?"total P&L (paper)":"total P&L (sample units)";
+  var mp=$("modePill");mp.textContent=live?"LIVE ENGINE · LOCAL":"SIMULATION MODE";mp.className="pill "+(live?"lock":"sim");}
+function renderPane(){
+  var p=$("pane");p.replaceChildren();var s=state;if(!s)return;
+  if(tab==="agent"){
+    var a=s.agents.filter(function(x){return x.agent_id===selected})[0];
+    if(!a){p.append(el("h3",null,"Select an agent"),el("p",null,"Click any figure on the floor. Level 1 is the CEO, Level 2 the managers and HR, Level 3 the workers. No agent can exceed its level, change limits or place a live order."));return;}
+    p.append(el("h3",null,a.name+" · "+a.agent_id));
+    var dl=el("dl","kv");[["Level",a.level],["Role",a.role],["Department",a.department],["Generation",a.generation],["Status",a.status],["Credits",Number(a.credits).toFixed(1)+" / "+CAP],["Accuracy",Number(a.accuracy).toFixed(1)]].forEach(function(r){dl.append(el("dt",null,r[0]),el("dd",null,String(r[1])))});
+    var ls=a.last_signal;dl.append(el("dt",null,"Last signal"),el("dd",null,ls?ls.ticker+" "+ls.direction+" ("+ls.confidence+")":"none yet"));
+    if(a.last_training)dl.append(el("dt",null,"Last drill"),el("dd",null,a.last_training.score+(a.last_training.passed?" passed":" failed")));
+    if(a.pnl)dl.append(el("dt",null,"Closed trades"),el("dd",null,a.pnl.closed_trades+" ("+a.pnl.wins+" W / "+a.pnl.losses+" L)"));
+    p.append(dl);var bar=el("div","bar");var i=el("i");i.style.width=(a.credits/CAP*100)+"%";bar.append(i);p.append(bar);
+    p.append(el("h3",null,"Prompt"),el("p",null,a.prompt_excerpt||"Not published."));
+    if(a.prompt_sha256)p.append(el("p","note","SHA-256 "+a.prompt_sha256));
+  }else if(tab==="brief"){
+    var b=s.briefing;if(!b){p.append(el("p",null,"No Executive Daily Report yet. Simulation advances every few seconds."));return;}
+    [["Executive summary","executive_summary"],["Department highlights","department_highlights"],["Key signals","key_signals"],["Risks and blockers","risks_blockers"],["Founder decisions","founder_decisions"]].forEach(function(k){p.append(el("h3",null,k[0]),el("p",null,b[k[1]]))});
+    if(b.degraded)p.append(el("p","note","Degraded report: a data source or the model was unavailable."));
+  }else if(tab==="pos"){
+    if(!s.open_positions.length)p.append(el("p",null,"No open paper positions."));
+    s.open_positions.forEach(function(x){var r=el("div","row",x.ticker+" "+x.direction);r.append(el("small",null,"entry "+x.entry_price+" · shares "+x.shares+" · by "+x.research_agent_id));p.append(r)});
+    p.append(el("p","note","Paper positions only. "+(live?"":"Fictional companies; sample telemetry.")));
+  }else{
+    s.activity.forEach(function(x){var r=el("div","row "+x.level,x.actor+": "+x.message);r.append(el("small",null,String(x.ts).replace("T"," ").slice(0,19)));p.append(r)});
+  }
+}
+function render(){hud();syncFigures();renderPane();}
+
+/* ---------- boot: live only when served by the local engine ---------- */
+var loopback=["localhost","127.0.0.1","[::1]"].indexOf(location.hostname)>-1;
+function adopt(d){Object.keys(figs).forEach(function(k){scene.remove(figs[k].g);delete figs[k]});pick.length=0;state=d;live=true;state.activity=d.activity||[];render();}
+function boot(){
+  size();simInit();state.agents.forEach(buildFigure);render();loop();
+  var simTimer=setInterval(simStep,4500);
+  if(!loopback)return;
+  var hdr={};var tok=new URLSearchParams(location.search).get("token");if(tok)hdr["X-Founder-Token"]=tok;
+  function poll(){fetch("/api/state",{headers:hdr}).then(function(r){if(!r.ok)throw 0;return r.json()}).then(function(d){if(simTimer){clearInterval(simTimer);simTimer=null;}adopt(d)}).catch(function(){})}
+  poll();setInterval(poll,5000);
+}
+boot();
+})();
+</script>
+</body>
+</html>
